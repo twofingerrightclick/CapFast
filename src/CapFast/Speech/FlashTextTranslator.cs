@@ -5,7 +5,7 @@ namespace CapFast.Speech;
 
 public sealed class FlashTextTranslator : IDisposable
 {
-    public const string Model = "gemini-3.8-flash";
+    public const string Model = "gemini-4-hydrogen";
     private readonly HttpClient _http;
     private readonly string _key;
     private readonly string _sourceLanguage;
