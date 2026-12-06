@@ -48,7 +48,7 @@ if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) {
 
 $vpkArgs = @(
     'pack',
-    '--packId', 'CapFast',
+    '--packId', 'CapFastApp',
     '--packVersion', $Version,
     '--packDir', $publishDir,
     '--mainExe', 'CapFast.exe',
@@ -64,11 +64,11 @@ if (-not [string]::IsNullOrWhiteSpace($ReleaseNotes)) {
 & vpk @vpkArgs
 if ($LASTEXITCODE -ne 0) { throw 'Velopack packaging (vpk pack) failed.' }
 
-foreach ($expected in @('CapFast-win-Setup.exe', "CapFast-$Version-full.nupkg", 'releases.win.json', 'RELEASES')) {
+foreach ($expected in @('CapFastApp-win-Setup.exe', "CapFastApp-$Version-full.nupkg", 'releases.win.json', 'RELEASES')) {
     if (-not (Test-Path (Join-Path $releasesDir $expected))) {
         throw "Missing expected Velopack output: $expected"
     }
 }
 
 Write-Host "Packaged CapFast $Version ($runtime) into $releasesDir"
-Write-Host "Installer: $(Join-Path $releasesDir 'CapFast-win-Setup.exe')"
+Write-Host "Installer: $(Join-Path $releasesDir 'CapFastApp-win-Setup.exe')"
