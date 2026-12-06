@@ -108,4 +108,4 @@ The UI targets cross-platform Avalonia. Audio capture uses a bundled native help
 
 Build, independent slice review, and manual demo/fullscreen validation are recorded in [docs/prototype-validation.md](docs/prototype-validation.md).
 
-The [Swahili testing guide](docs/swahili-testing.md) covers comparing the pack's JSON transcripts through Gemini or Translation LLM and playing its audio through BlackHole for a manual caption check.
+The [translation & model testing guide](docs/swahili-testing.md) covers benchmarking models across the 3×30s General Conference clips (EN ↔ SW) and the 12-clip FLEURS pack, plus replaying audio through BlackHole for a manual caption check.

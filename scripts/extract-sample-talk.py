@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Extract supplied seminar audio locally; does not call a cloud service."""
+import argparse
 import array
 import json
 import math
@@ -41,12 +42,17 @@ def levels(path):
 
 
 def main():
-    source = ROOT / "sampleTalk" / "2026-04-1050-clark-g-gilbert-360p-swa.mp4"
-    output = ROOT / "sampleTalk" / "extracted"
+    parser = argparse.ArgumentParser(description="Extract 3x30s seminar audio clips locally.")
+    parser.add_argument("--lang", choices=["swa", "eng"], default="swa",
+                        help="Language version of the supplied talk to extract (default: swa).")
+    args = parser.parse_args()
+
+    source = ROOT / "sampleTalk" / f"2026-04-1050-clark-g-gilbert-360p-{args.lang}.mp4"
+    output = ROOT / "sampleTalk" / f"{args.lang}-extracted"
     if not source.is_file():
-        raise SystemExit("Supplied talk MP4 is missing.")
+        raise SystemExit(f"Supplied talk MP4 is missing: {source}")
     if output.exists() and any(output.iterdir()):
-        raise SystemExit("Extraction output already contains files; preserve them or choose a new directory before rerunning.")
+        raise SystemExit(f"Extraction output already contains files ({output}); preserve them or remove before rerunning.")
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     probe = subprocess.run([ffmpeg, "-hide_banner", "-i", str(source)],
                            capture_output=True, text=True)
@@ -67,8 +73,11 @@ def main():
 
     run(["-i", str(source), "-map", "0:a:0", "-vn", "-c:a", "libmp3lame",
          "-q:a", "2", str(output / "talk.mp3")])
-    offsets = {"early": 30, "middle": math.floor(duration / 2),
-               "late": max(0, math.floor(duration - 90))}
+    # Use the same 30s offsets (30s, 393s, 697s) when both tracks share the talk timeline.
+    offsets = {"early": 30, "middle": 393 if duration >= 423 else math.floor(duration / 2),
+               "late": 697 if duration >= 727 else max(0, math.floor(duration - 90))}
+    source_lang = "sw" if args.lang == "swa" else "en"
+    target_lang = "en" if args.lang == "swa" else "sw"
     clips = []
     for label, offset in offsets.items():
         filename = label + "-30s.wav"
@@ -77,16 +86,17 @@ def main():
         run(["-i", str(source), "-ss", str(offset), "-t", "30", "-map", "0:a:0",
              "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le", str(target)])
         clips.append({"id": label, "localAudio": filename, "audioSeconds": 30,
-                      "startSeconds": offset, "sourceText": "", "referenceText": "",
+                      "startSeconds": offset, "sourceLanguage": source_lang,
+                      "targetLanguage": target_lang, "sourceText": "", "referenceText": "",
                       "levels": levels(target)})
     manifest = {
-        "sourceVideo": source.name, "sourceDurationSeconds": duration,
+        "sourceVideo": source.name, "sourceLanguage": source_lang,
+        "sourceDurationSeconds": duration,
         "fullAudio": "talk.mp3", "clips": clips,
-        "notes": ["Offsets selected before recognition: early at 30s, midpoint, and 90s before end.",
+        "notes": ["Offsets aligned across swa/eng tracks: early at 30s, middle at 393s, late at 697s.",
                   "WAV clips decode directly from original video; MP3 is for listening only.",
                   "Mono 16kHz float32 WAV, no gain normalization or noise processing.",
-                  "Provided Swahili transcript is untimed and not aligned to clips.",
-                  "No English gold reference was supplied; empty referenceText must not be scored as accuracy."],
+                  "No aligned gold reference was supplied; empty referenceText must not be scored as accuracy."],
         "ffmpegVersion": subprocess.check_output([ffmpeg, "-version"], text=True).splitlines()[0],
         "commands": commands,
     }

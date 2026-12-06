@@ -1,78 +1,104 @@
-# Swahili caption testing
+# Translation & model testing
 
-For the current Silero detector and speech gate, start with [local sample-audio validation](local-speech-validation.md). It indexes the available recordings and provides a repeatable offline sweep; the cloud and display tests below are separate.
+For the local Silero speech detector and speech gate, start with [local sample-audio validation](local-speech-validation.md). The tools below evaluate cloud speech recognition, translation models, and live caption display.
 
-Test translation first, then speech recognition and caption timing. The pack contains 12 parallel Swahili/English text pairs and a 157.16-second audio playlist. The audio hashes and RIFF durations were independently verified; recordings are mono 16 kHz float32 WAV.
+## Primary test suite (3×30s General Conference + short FLEURS)
 
-## Text translation comparison
+Use [evaluate-translation-suite.mjs](../scripts/evaluate-translation-suite.mjs) to benchmark new transcription or translation models in both **Swahili → English** and **English → Swahili**:
 
-From the repository directory:
+- **`talk-30s`**: six 30-second General Conference clips at matching offsets (0:30, 6:33, 11:37)—three Swahili in [sampleTalk/swa-extracted/](../sampleTalk/swa-extracted/) and three English in [sampleTalk/eng-extracted/](../sampleTalk/eng-extracted/). Both sets are extracted locally from the supplied talk MP4s via `python3 scripts/extract-sample-talk.py --lang swa|eng`.
+- **`fleurs-short`**: the 12 short FLEURS sentences in [swahili-pack/manifest.json](../swahili-pack/manifest.json) in both directions (mono 16 kHz float32 WAV for Swahili audio; parallel text pairs for both directions).
 
-```sh
-python3 scripts/evaluate-swahili.py --self-test
-python3 scripts/evaluate-swahili.py --provider gemini --model gemini-3.8-flash --run
-python3 scripts/evaluate-swahili.py --provider gemini --model gemini-3.1-pro-preview --run
-```
+In `two-stage` mode, each 30-second audio clip is transcribed once through `gemini-3.5-transcribe-live` (matching CapFast's `VERBATIM` setup with `en-US`, `sw-KE`, `fr-FR` hints), and those exact recognized chunks are translated through every candidate model using CapFast's multilingual JSON schema (`previousSource` + `sourceToTranslate`, `thinkingLevel: "low"`, 4,096-token cap). This isolates translation-model quality from ASR run-to-run variance.
 
-The script reads the existing project `.env` internally, with environment variables taking precedence. It sends only each Swahili source sentence, independently, and saves the English reference beside the output for review. Without `--run`, it produces a dry-run report without loading credentials or contacting Google. Calls are capped at 12; there are no automatic retries. `--limit 1` tests access first. Each run writes `results.json` and `review.md` under `artifacts/swahili-eval/`.
-
-Gemini requests use low thinking and a 4,096-token cap. The cap also covers reasoning: the initial 512-token test truncated several outputs and must not be used to rank translation quality. See Google's [thinking and token-limit documentation](https://ai.google.dev/gemini-api/docs/thinking).
-
-For Translation LLM, supply the Cloud project associated with an appropriately authorized key:
+Default is dry-run (no credentials read, no API calls). Pass `--run` to execute; the script reads `GEMINI_API_KEY` or `GOOGLE_API_KEY` from the environment or `.env`:
 
 ```sh
-python3 scripts/evaluate-swahili.py --provider tllm --project YOUR_PROJECT_ID --limit 1 --run
+# Preview the clips and configuration without calling Google
+node scripts/evaluate-translation-suite.mjs --suite all --mode both
+
+# Benchmark two-stage models + direct Live Translate on the 6×30s General Conference clips
+node scripts/evaluate-translation-suite.mjs --suite talk-30s --mode both \
+  --models gemini-3.8-flash,gemini-4-hydrogen --live-model gemini-4-live-translate --run
+
+# Run the full suite (30s conference talks + 12 short FLEURS clips) for two-stage models
+node scripts/evaluate-translation-suite.mjs --suite all --mode two-stage \
+  --models gemini-3.8-flash,gemini-4-hydrogen --run
+
+# Single direction or short FLEURS only
+node scripts/evaluate-translation-suite.mjs --suite fleurs-short --direction en-to-sw \
+  --models gemini-3.8-flash,gemini-4-hydrogen --run
 ```
 
-The script does not enable APIs, change key restrictions, or configure billing. A Gemini key may not have Cloud Translation access.
+Each run writes `results.json` and a side-by-side `report.md` under `artifacts/translation-suite/<timestamp>/`.
 
-Review preservation of meaning, names, numbers, negation, omissions, and invented content. Different wording can be correct. These selected FLEURS sentences and their sometimes awkward source/reference text are a small comparison set, not a representative seminar benchmark. Request elapsed time is text API response time, not live caption delay.
+When reviewing outputs, check preservation of meaning, church/proper names, numbers, negation, omissions, and invented words. No automated BLEU/WER score or LLM judge is used.
 
-## Audio through BlackHole
+## Recorded model comparisons
 
-1. Open the bundled CapFast app, paused. Select **BlackHole 2ch** in Settings. The app automatically detects each speech block’s input language and translates to the other two among English, Swahili and French.
-2. In macOS Sound settings, select **BlackHole 2ch** as the output device for playback. Note the previous output so you can restore it afterward.
-3. Use **Start captions** in Settings. In Terminal, from the repository directory, play the playlist:
+### 2026-12-06: Gemini 4 evaluation (`gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-live-translate`)
 
-   ```sh
-   afplay swahili-pack/playlist.wav
-   ```
+Evaluated on the 6×30s General Conference clips (`talk-30s`) and the 12 short FLEURS sentences (`swahili-pack`):
 
-4. Watch captions through all 12 clips, then use **Pause captions** in Settings. Restore your previous Mac output device.
+- **Two-stage latency (CapFast multilingual JSON schema on `talk-30s`):**
+  - `gemini-3.8-flash`: **2.18s** median SW → EN (1.73–2.97s), **2.29s** median EN → SW (1.54–2.97s).
+  - `gemini-4-hydrogen`: **2.47s** median SW → EN (1.72–2.71s), **2.38s** median EN → SW (1.54–3.55s).
+  - `gemini-4-neon` (tested on FLEURS): **5.43s** median SW → EN (up to 23.2s) and **6.09s** median EN → SW—too slow for CapFast's 4-second hedge and 12-second timeout.
+- **Two-stage quality (`gemini-3.8-flash` vs `gemini-4-hydrogen`):**
+  - On **EN → SW**, both handled church terminology well (*"a Wary Stake President"* → *Rais wa Kigingi Mwenye Tahadhari*), with `gemini-4-hydrogen` producing slightly more natural Swahili phrasing and fewer untranslated loanwords.
+  - On **SW → EN**, both were closely matched; remaining errors on the 30-second talks came primarily from `gemini-3.5-transcribe-live` mishearing proper names and Swahili phrases (e.g., *Dallin H. Oaks* → *Dkt. H.O.K*, *Akihisi mlango kufunguka* → *Haki simlango kufunguka*).
+- **Direct `gemini-4-live-translate`:**
+  - Startup latency improved from >3s (3.5) to **1.6–1.7s**, and overall coherence beat `gemini-3.5-live-translate-preview`.
+  - Still produced severe meaning errors in both directions on the 30-second conference talks (*"We saved a seat just for you"* → *"Tunasema kwa mbegu..."*; *"a Wary Stake President"* → *"rais mwenye hekima"*; *"Pia tumeimarishwa"* → *"Also, we were finished"*) and on hard FLEURS clips. Two-stage remains the right architecture for CapFast.
 
-Use the clip offsets in `swahili-pack/manifest.json` and the numbered reference files to identify mistakes. Repeat individual clips with `afplay swahili-pack/NUMBERED_FILE.wav` when useful. Allow the final caption to finish before pausing.
+### 2026-10-09: Initial baseline (`gemini-3.8-flash`, `gemini-3.1-pro-preview`, `gemini-3.5-live-translate-preview`)
 
-Record dropped phrases, meaning errors, time from speech to usable English, repeated text, and disruptive changes to already displayed captions. The app does not export live transcripts, so this is a manual display check. The pipeline uses Transcribe Live and Flash. Complete source sentences translate immediately after recognition finalizes; unfinished source fragments can wait up to three seconds for a continuation. Recognition finalization and text translation add delay beyond that buffering.
+- Text-only FLEURS comparison (`artifacts/swahili-eval/comparison.md`): `gemini-3.8-flash` (1.65s median) vs `gemini-3.1-pro-preview` (5.26s median); Cloud Translation LLM returned HTTP 403 on access check.
+- Audio comparisons (`artifacts/swahili-audio/comparison.md`, `artifacts/sample-talk/comparison.md`): two-stage (`gemini-3.5-transcribe-live` → `gemini-3.8-flash`) was consistently more intelligible than `gemini-3.5-live-translate-preview`.
 
-Dataset attribution and selection details are in [the pack README](../swahili-pack/README.md).
+## Specialized tools
 
-## First text run
+### C# audio replay harness (`tools/CapFast.AudioEval`)
 
-The [2026-10-09 comparison](../artifacts/swahili-eval/comparison.md) contains all 12 references beside Gemini Flash and Pro outputs. Both corrected runs completed all 12 translations; median text response times were 1.65 seconds for Flash and 5.26 seconds for Pro. Flash looks worth testing as a separate translation stage, with ambiguous wording still requiring review. This does not measure live captions or establish a general quality winner. The single Translation LLM access check returned HTTP 403, so it has no translation results yet.
-
-## Audio replay tools
-
-The console harness links the app's actual setup, transcript parsers, source buffering, and Flash translator. It replays file audio into Google's WebSocket at real-time speed, independently per clip; this bypasses microphone capture and the UI.
+Links CapFast's actual C# WebSocket setup, transcript parsers, source buffering, and `FlashTextTranslator` to replay WAV manifests at real-time speed without microphone capture or the UI:
 
 ```sh
 dotnet build tools/CapFast.AudioEval/CapFast.AudioEval.csproj
 dotnet tools/CapFast.AudioEval/bin/Debug/net10.0/CapFast.AudioEval.dll --run --output artifacts/my-two-stage-test
-```
-
-Output directories must be new. Without `--run`, audio validation performs no requests. `--clip-id 1581` selects one clip. `--normalize-audio` optionally raises/lowers the derived float samples to peak 0.8 before conversion; it preserves originals and is a diagnostic option, not an app feature. Some pack clips are very quiet (about −66 dBFS RMS), which can cause omissions in both models. Raw and amplified results must be reported separately.
-
-For the supplied talk, [the extraction manifest](../sampleTalk/swa-extracted/manifest.json) records the original file, MP3, sample offsets, levels, and exact commands. The three 30-second samples start at 0:30, 6:33, and 11:37. The supplied Swahili transcript is untimed and there is no aligned English reference.
-
-```sh
 dotnet tools/CapFast.AudioEval/bin/Debug/net10.0/CapFast.AudioEval.dll --run --manifest sampleTalk/swa-extracted/manifest.json --output artifacts/my-talk-test
 ```
 
-To play a sample into BlackHole without changing the Mac's default output, the optional local Swift helper is `artifacts/PlayToDevice` (source: `tools/PlayToDevice.swift`). After starting CapFast with BlackHole selected:
+Without `--run`, no requests are sent. `--clip-id 1581` selects one clip; `--normalize-audio` is a diagnostic option for very quiet FLEURS clips (around −66 dBFS RMS).
+
+### Legacy single-direction Python text script (`scripts/evaluate-swahili.py`)
+
+Evaluates SW → EN only on `swahili-pack` (supports Gemini and Cloud Translation TLLM):
 
 ```sh
-artifacts/PlayToDevice --play sampleTalk/swa-extracted/middle-30s.wav BlackHole2ch_UID
+python3 scripts/evaluate-swahili.py --self-test
+python3 scripts/evaluate-swahili.py --provider gemini --model gemini-3.8-flash --run
+python3 scripts/evaluate-swahili.py --provider tllm --project YOUR_PROJECT_ID --limit 1 --run
 ```
 
-The bundled app was tested through BlackHole with clip 1570: it displayed “It also had no authority to override interstate laws and tariff schedules.” Space then paused capture while retaining the caption. Longer seminar use and automatic reconnection are still unvalidated; Transcribe Live currently requires a restart at its session limit of up to 10 minutes.
+Results write under `artifacts/swahili-eval/`.
 
-The [audio-pack comparison](../artifacts/swahili-audio/comparison.md) records all 12 raw tests and separate amplified diagnostics. The [sample-talk comparison](../artifacts/sample-talk/comparison.md) records the three 30-second samples, timing, both English outputs, and recognized Swahili. All 13 source segments in the talk samples were translated; two-stage was generally more readable, with remaining proper-name recognition mistakes. The final bundled app also displayed captions from the 6:33 sample through BlackHole and paused successfully afterward.
+## Manual caption display check through BlackHole (macOS)
+
+1. Open CapFast (paused) and select **BlackHole 2ch** in Settings.
+2. In macOS Sound settings, set **BlackHole 2ch** as the output device (note your previous output to restore afterward), or use the optional Swift helper (`tools/PlayToDevice.swift`) to target BlackHole without changing the system output:
+
+   ```sh
+   artifacts/PlayToDevice --play sampleTalk/swa-extracted/middle-30s.wav BlackHole2ch_UID
+   ```
+
+3. Click **Start captions** in Settings and play a test clip or playlist:
+
+   ```sh
+   afplay sampleTalk/swa-extracted/middle-30s.wav
+   # or the 12-clip FLEURS playlist:
+   afplay swahili-pack/playlist.wav
+   ```
+
+4. Watch captions for dropped phrases, meaning errors, display timing, and readability, then click **Pause captions** and restore your macOS output device.
+
+Dataset attribution and selection details for `swahili-pack` are in [swahili-pack/README.md](../swahili-pack/README.md).
