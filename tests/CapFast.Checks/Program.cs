@@ -90,4 +90,5 @@ await CombinedTranslationChecks.RunAsync();
 await TranslationCommentaryChecks.RunAsync();
 await ControllerChecks.RunAsync();
 ConfigurationChecks.Run();
+await AppUpdaterChecks.RunAsync();
 Console.WriteLine("Caption checks passed: revisions, finalization, duplicate results, bounded Unicode history, and clear.");

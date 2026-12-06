@@ -1,0 +1,109 @@
+name: Release Windows (Velopack)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer release version (e.g. 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-win-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve release version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $raw = if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $env:INPUT_VERSION.Trim()
+          } else {
+            $env:REF_NAME.Trim()
+          }
+          $version = $raw.TrimStart('v', 'V')
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Invalid SemVer version '$raw'. Expected format like 1.0.0 or v1.0.0."
+          }
+          $tag = "v$version"
+          $isPrerelease = if ($version -like '*-*') { 'true' } else { 'false' }
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "IS_PRERELEASE=$isPrerelease" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Preparing CapFast Windows release $version (tag $tag, prerelease=$isPrerelease)"
+
+      - name: Run CapFast checks
+        run: dotnet run --project tests/CapFast.Checks/CapFast.Checks.csproj
+
+      - name: Install Velopack CLI (vpk)
+        run: |
+          dotnet tool install --global vpk --version 1.2.161 --allow-roll-forward
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to install vpk CLI.' }
+
+      - name: Download previous GitHub release for delta packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $releasesDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts/velopack/win-x64'
+          New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
+          $downloadArgs = @(
+            'download', 'github',
+            '--repoUrl', "https://github.com/$($env:GITHUB_REPOSITORY)",
+            '--token', $env:GITHUB_TOKEN,
+            '--channel', 'win',
+            '--outputDir', $releasesDir
+          )
+          if ($env:IS_PRERELEASE -eq 'true') {
+            $downloadArgs += '--pre'
+          }
+          & vpk @downloadArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Warning 'No prior GitHub release was downloaded (expected for the first release). Continuing with a full package.'
+            $global:LASTEXITCODE = 0
+          }
+
+      - name: Publish win-x64 and pack with Velopack
+        run: |
+          $releasesDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts/velopack/win-x64'
+          & ./scripts/package-windows-velopack.ps1 -Version $env:RELEASE_VERSION -OutputDir $releasesDir
+
+      - name: Upload Velopack release to GitHub Releases
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $releasesDir = Join-Path $env:GITHUB_WORKSPACE 'artifacts/velopack/win-x64'
+          $uploadArgs = @(
+            'upload', 'github',
+            '--repoUrl', "https://github.com/$($env:GITHUB_REPOSITORY)",
+            '--token', $env:GITHUB_TOKEN,
+            '--tag', $env:RELEASE_TAG,
+            '--releaseName', "CapFast $($env:RELEASE_TAG)",
+            '--channel', 'win',
+            '--targetCommitish', $env:GITHUB_SHA,
+            '--outputDir', $releasesDir,
+            '--publish'
+          )
+          if ($env:IS_PRERELEASE -eq 'true') {
+            $uploadArgs += '--pre'
+          }
+          & vpk @uploadArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Velopack GitHub upload failed.' }

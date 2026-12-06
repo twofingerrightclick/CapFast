@@ -27,16 +27,17 @@ The script defaults to Apple Silicon. Pass `osx-x64` for an Intel Mac. It requir
 
 ## Run on Windows
 
-Install the .NET 10 SDK, then run `pwsh scripts/publish-windows.ps1` and launch
-the dated executable, such as `CapFast-2026-10-31-183000.exe`, from the output
-folder printed by the script. Builds are kept separately under
-`artifacts/windows/win-x64/YYYY-MM-DD-HHmmss/`, using the build computer's local
-date and time so newer builds sort after older ones. The same stamp is included
-in the executable's product version. Pass `-Runtime win-arm64` for ARM64.
-Distribute the whole published folder. ONNX Runtime may require the Microsoft
-Visual C++ 2015–2022 Redistributable matching the architecture. Enable
-microphone access for desktop apps in Windows Settings. Windows capture is
-implemented but still needs hardware validation; see [audio setup and validation](docs/cross-platform-audio.md).
+### Install and auto-update (Windows x64)
+
+Download and run **`CapFast-win-Setup.exe`** from the latest [GitHub Release](https://github.com/twofingerrightclick/CapFast/releases). CapFast installs per-user via [Velopack](https://velopack.io/) and checks GitHub Releases for Windows x64 updates automatically on launch. When a new version is available, open **Settings → Audio, appearance & configuration → Updates**, pause captions if running, and click **Download & restart** (or click **Check for updates** at any time).
+
+ONNX Runtime may require the Microsoft Visual C++ 2015–2022 Redistributable (x64). Enable microphone access for desktop apps in Windows Settings. Windows capture is implemented but still needs hardware validation; see [audio setup and validation](docs/cross-platform-audio.md).
+
+### Build and release for Windows
+
+- **GitHub Releases (recommended):** Push a SemVer tag such as `v1.0.0`, or run the **Release Windows (Velopack)** workflow manually from GitHub Actions (`workflow_dispatch`) with a version number. The workflow (`.github/workflows/release-windows.yml`) runs `CapFast.Checks`, publishes a self-contained `win-x64` build with fixed `AssemblyName=CapFast`, downloads the prior release for delta updates when present, packs with `vpk`, and publishes `CapFast-win-Setup.exe`, `.nupkg` packages, `releases.win.json`, and `RELEASES` to GitHub Releases.
+- **Local Velopack package:** On Windows with the .NET 10 SDK and `vpk` (`dotnet tool install --global vpk --version 1.2.161 --allow-roll-forward`), run `pwsh scripts/package-windows-velopack.ps1 -Version 1.0.0` to build `artifacts/velopack/win-x64/CapFast-win-Setup.exe` and its update packages.
+- **Standalone dated folder build:** Install the .NET 10 SDK, then run `pwsh scripts/publish-windows.ps1` and launch the dated executable, such as `CapFast-2026-10-31-183000.exe`, from the output folder printed by the script (`artifacts/windows/win-x64/YYYY-MM-DD-HHmmss/`). Pass `-Runtime win-arm64` for ARM64. Distribute the whole published folder.
 
 ## Use it
 

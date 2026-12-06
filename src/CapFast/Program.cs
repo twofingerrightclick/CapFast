@@ -8,23 +8,30 @@ using Avalonia.Threading;
 using CapFast.Core;
 using CapFast.Speech;
 using CapFast.Views;
+using Velopack;
 
 namespace CapFast;
 
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args) => AppBuilder.Configure<App>()
-        .UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        VelopackApp.Build().Run();
+        AppBuilder.Configure<App>()
+            .UsePlatformDetect().LogToTrace().StartWithClassicDesktopLifetime(args);
+    }
 }
 
 public sealed class App : Application
 {
+    private readonly AppUpdater _updater = new();
     private CaptionController? _controller;
     private CaptionWindow? _captions;
     private SettingsWindow? _settings;
     private ErrorLogWindow? _errors;
     private AppAppearance _appearance;
+    private bool _startupUpdateCheckStarted;
     public override void Initialize()
     {
         Name = "CapFast";
@@ -66,7 +73,12 @@ public sealed class App : Application
             _controller.Changed += ApplyAppearance;
             _captions = new CaptionWindow(_controller) { OpenSettings = ShowSettings, CloseSecondaryWindows = () =>
                 { _settings?.Close(); _errors?.Close(); } };
-            _captions.Opened += async (_, _) => { ShowSettings(); await LoadLocalConfigurationAsync(); };
+            _captions.Opened += async (_, _) =>
+            {
+                ShowSettings();
+                StartSilentUpdateCheck();
+                await LoadLocalConfigurationAsync();
+            };
             desktop.MainWindow = _captions;
             InstallSettingsShortcut(_captions);
         }
@@ -125,12 +137,19 @@ public sealed class App : Application
         ShowSettings();
     }, RoutingStrategies.Tunnel);
 
+    private void StartSilentUpdateCheck()
+    {
+        if (_startupUpdateCheckStarted || !_updater.IsInstalled) return;
+        _startupUpdateCheckStarted = true;
+        _ = _updater.CheckForUpdatesAsync(silent: true);
+    }
+
     private void ShowSettings()
     {
         if (_controller is null || _captions is null) return;
         if (_settings is null)
         {
-            _settings = new SettingsWindow(_controller, _captions) { ToggleDisplayFullscreen = _captions.ToggleFullscreen };
+            _settings = new SettingsWindow(_controller, _captions, _updater) { ToggleDisplayFullscreen = _captions.ToggleFullscreen };
             _settings.Closed += (_, _) => { _settings = null; _captions.Focus(); };
             InstallSettingsShortcut(_settings);
             _settings.Show(_captions);

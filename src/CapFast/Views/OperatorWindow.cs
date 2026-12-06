@@ -14,6 +14,8 @@ namespace CapFast.Views;
 public sealed class SettingsWindow : Window
 {
     private readonly CaptionController _controller;
+    private readonly AppUpdater _updater;
+    private readonly Expander _configurationExpander;
     private readonly CheckBox _lightMode = new() { Content = "Light mode" };
     private readonly StackPanel _configuration;
     private readonly TextBox _gemini = new() { IsVisible = false, PasswordChar = '●' };
@@ -60,6 +62,10 @@ public sealed class SettingsWindow : Window
     private readonly Button _openFile = new() { Content = "Open API key file" };
     private readonly Button _reloadFile = new() { Content = "Reload file" };
     private readonly Button _microphone = new() { Content = "Check microphone permission" };
+    private readonly TextBlock _updateVersion = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .75 };
+    private readonly Button _checkUpdates = new() { Content = "Check for updates" };
+    private readonly Button _applyUpdate = new() { Content = "Download & restart", IsVisible = false };
+    private readonly TextBlock _updateStatus = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock _diagnostic = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
     private readonly TextBlock _diagnosticState = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
     private readonly TextBlock _latestIssue = new() { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeight.Medium };
@@ -81,9 +87,10 @@ public sealed class SettingsWindow : Window
     private CancellationTokenSource? _microphoneCheck;
     public Action? ToggleDisplayFullscreen { get; set; }
 
-    public SettingsWindow(CaptionController controller, CaptionWindow audience)
+    public SettingsWindow(CaptionController controller, CaptionWindow audience, AppUpdater? updater = null)
     {
         _controller = controller;
+        _updater = updater ?? new AppUpdater();
         Title = "CapFast — Settings";
         Width = 1400; Height = 940; MinWidth = 1050; MinHeight = 740;
         _lightMode.IsChecked = controller.Settings.Appearance == AppAppearance.Light;
@@ -172,6 +179,14 @@ public sealed class SettingsWindow : Window
         _openFile.Click += async (_, _) => await OpenConfigurationFileAsync();
         _reloadFile.Click += async (_, _) => await ReloadConfigurationAsync();
         _microphone.Click += async (_, _) => await CheckMicrophoneAsync();
+        _checkUpdates.Click += async (_, _) => await _updater.CheckForUpdatesAsync(silent: false);
+        _applyUpdate.Click += async (_, _) =>
+        {
+            if (!_controller.IsPaused) return;
+            SavePreferences();
+            await _updater.DownloadAndRestartAsync(() => _controller.IsPaused);
+        };
+        Avalonia.Automation.AutomationProperties.SetLiveSetting(_updateStatus, Avalonia.Automation.AutomationLiveSetting.Polite);
         _audio.ItemTemplate = new FuncDataTemplate<AudioInput>((input, _) => new TextBlock { Text = input?.Name });
         var initialInputs = new List<AudioInput> { new("", "System default") };
         if (!string.IsNullOrEmpty(controller.Settings.AudioDeviceId))
@@ -272,8 +287,13 @@ public sealed class SettingsWindow : Window
                     : "Keys load from this local file on launch. Keys entered above stay in memory until the app closes.",
                     TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .65 },
                 _configurationPath,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _openFile, _reloadFile } }
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _openFile, _reloadFile } },
+                Label("Updates"),
+                _updateVersion,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { _checkUpdates, _applyUpdate } },
+                _updateStatus
             } } };
+        _configurationExpander = configuration;
         var secondary = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 28,
             Children = { configuration, PlaceInColumn(new Expander { Header = "Diagnostics", Content = diagnostics,
                 HorizontalAlignment = HorizontalAlignment.Stretch }, 1) } };
@@ -322,6 +342,7 @@ public sealed class SettingsWindow : Window
         controller.LocalConfigurationLoaded += RefreshLocalConfiguration;
         controller.Errors.Changed += RefreshDiagnostics;
         controller.Events.Changed += RefreshDiagnostics;
+        _updater.Changed += RefreshUpdates;
         _preferencesSaveTimer.Tick += (_, _) =>
         {
             _preferencesSaveTimer.Stop();
@@ -342,11 +363,13 @@ public sealed class SettingsWindow : Window
             controller.LocalConfigurationLoaded -= RefreshLocalConfiguration;
             controller.Errors.Changed -= RefreshDiagnostics;
             controller.Events.Changed -= RefreshDiagnostics;
+            _updater.Changed -= RefreshUpdates;
             _microphoneCheck?.Cancel();
         };
         _diagnostic.Text = controller.Settings.ConfigurationError ?? "";
         RefreshDiagnostics();
         Refresh();
+        RefreshUpdates();
     }
 
     private Control SpeechTimingControl(Slider slider, string title, double minimum, double maximum,
@@ -757,5 +780,27 @@ public sealed class SettingsWindow : Window
         _notice.Text = _controller.IsPaused ? "Configure your Google key, then use Start captions above."
             : _controller.State == CaptionState.Live ? "Transcription is running. Pause to change your Google credentials."
             : "Caption service is connecting. Pause to change your Google credentials.";
+        RefreshUpdates();
+    }
+
+    private void RefreshUpdates()
+    {
+        if (_closed) return;
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(RefreshUpdates); return; }
+        var snapshot = _updater.GetSnapshot();
+        var isPaused = _controller.IsPaused;
+        _updateVersion.Text = snapshot.IsInstalled
+            ? $"Version {snapshot.CurrentVersion}"
+            : $"Version {snapshot.CurrentVersion} · Local build";
+        _checkUpdates.IsEnabled = snapshot.CanCheckForUpdates;
+        _applyUpdate.IsVisible = snapshot.HasUpdateAvailable;
+        _applyUpdate.IsEnabled = snapshot.CanDownloadAndRestart(isPaused);
+        _configurationExpander.Header = snapshot.HasUpdateAvailable
+            ? "Audio, appearance & configuration · Update available"
+            : "Audio, appearance & configuration";
+        _updateStatus.Text = snapshot.HasUpdateAvailable && !isPaused && !snapshot.IsBusy
+            ? $"Update {snapshot.AvailableVersion} is available. Pause captions to download and restart."
+            : snapshot.StatusMessage;
+        _updateStatus.IsVisible = !string.IsNullOrWhiteSpace(_updateStatus.Text);
     }
 }
